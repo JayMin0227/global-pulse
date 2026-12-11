@@ -1,0 +1,1 @@
+"""Global Pulse batch pipeline."""

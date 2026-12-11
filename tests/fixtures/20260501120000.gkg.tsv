@@ -1,0 +1,19 @@
+20260501120000-1	20260501120000	1	example.org	https://example.org/dispatch/pacific?utm_source=fixture						1#Sample#JA##0#0#0#0#0;1#Sample#JA##0#0#0#0#0;1#Sample#US##0#0#0#0#0	fixture
+20260501120100-2	20260501120100	1	example.org	https://EXAMPLE.ORG:443/dispatch/pacific#source						1#Sample#JA##0#0#0#0#0;1#Sample#UK##0#0#0#0#0	fixture
+20260501120200-3	20260501120200	1	example.org	https://example.org/dispatch/europe						1#Sample#FR##0#0#0#0#0;1#Sample#UK##0#0#0#0#0;1#Sample#IZ##0#0#0#0#0;1#Sample#IS##0#0#0#0#0	fixture
+20260501120300-4	20260501120300	1	example.org	https://example.org/dispatch/technology						1#Sample#JA##0#0#0#0#0;1#Sample#KS##0#0#0#0#0;1#Sample#TW##0#0#0#0#0	fixture
+20260501120000-5	20260501120000	1	example.org	https://example.org/dispatch/markets						1#Sample#US##0#0#0#0#0;1#Sample#US##0#0#0#0#0;1#Sample#CA##0#0#0#0#0;1#Sample#BR##0#0#0#0#0;1#Sample#MX##0#0#0#0#0	fixture
+20260501120400-6	20260501120400	1	example.org	https://example.org/dispatch/energy						1#Sample#GM##0#0#0#0#0;1#Sample#UK##0#0#0#0#0;1#Sample#US##0#0#0#0#0;1#Sample#CH##0#0#0#0#0;1#Sample#IN##0#0#0#0#0	fixture
+20260501120000-7	20260501120000	1	example.org	https://example.org/dispatch/africa					1#Sample#SF##0#0#0;1#Sample#KE##0#0#0;1#Sample#NI##0#0#0		fixture
+20260501120000-8	20260501120000	1	example.org	https://example.org/dispatch/asia						1#Sample#AS##0#0#0#0#0;1#Sample#ID##0#0#0#0#0;1#Sample#RP##0#0#0#0#0;1#Sample#JA##0#0#0#0#0;1#Sample#ZZ##0#0#0#0#0	fixture
+20260501120000-9	20260501120000	1	example.org	https://example.org/dispatch/oceania						1#Sample#AS##0#0#0#0#0;1#Sample#NZ##0#0#0#0#0;1#Sample#JA##0#0#0#0#0	fixture
+20260501120000-10	20260501120000	1	example.org	https://example.org/dispatch/cities						1#Sample#US##0#0#0#0#0;1#Sample#CA##0#0#0#0#0;1#Sample#JA##0#0#0#0#0;1#Sample#UK##0#0#0#0#0;1#Sample#GM##0#0#0#0#0	fixture
+20260501120000-11	20260501120000	1	example.org	https://example.org/dispatch/science						1#Sample#JA##0#0#0#0#0;1#Sample#US##0#0#0#0#0;1#Sample#GM##0#0#0#0#0;1#Sample#AS##0#0#0#0#0;1#Sample#UK##0#0#0#0#0	fixture
+20260501120000-12	20260501120000	1	example.org	https://example.org/dispatch/finance						1#Sample#JA##0#0#0#0#0;1#Sample#US##0#0#0#0#0;1#Sample#UK##0#0#0#0#0	fixture
+20260501120000-13	20260501120000	1	example.org	https://example.org/dispatch/climate						1#Sample#JA##0#0#0#0#0;1#Sample#US##0#0#0#0#0;1#Sample#CA##0#0#0#0#0;1#Sample#AS##0#0#0#0#0;1#Sample#GM##0#0#0#0#0;1#Sample#SU##0#0#0#0#0	fixture
+20260501120000-14	20260501120000	1	example.org	https://example.org/dispatch/trade						1#Sample#IN##0#0#0#0#0;1#Sample#JA##0#0#0#0#0;1#Sample#US##0#0#0#0#0;1#Sample#UK##0#0#0#0#0	fixture
+20260501120000-15	20260501120000	1	example.org	https://example.org/dispatch/missing-location							fixture
+20260501120000-16	20260501120000	1	example.org	javascript:alert(1)						1#Sample#JA##0#0#0#0#0	fixture
+-17		1	example.org	https://example.org/dispatch/no-date						1#Sample#JA##0#0#0#0#0	fixture
+20260501121500-18	20260501121500	1	example.org	https://example.org/dispatch/other-window						1#Sample#JA##0#0#0#0#0	fixture
+short	row

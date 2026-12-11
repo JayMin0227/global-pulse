@@ -221,3 +221,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Global Pulse build output and optional map tooling
+/public/
+/scripts/geography/node_modules/

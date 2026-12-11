@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="世界のどこが報道で言及されているかを、15分単位の世界地図で確認できます。">
+  <meta name="referrer" content="no-referrer">
+  <title>Global Pulse | 世界の報道マップ</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a class="brand" href="./">Global<span>Pulse</span></a>
+      <span class="source-label">GDELT 2.0 GKG</span>
+    </div>
+  </header>
+  <main class="shell">
+    <section class="intro" aria-labelledby="page-title">
+      <div>
+        <h1 id="page-title">世界の報道マップ</h1>
+        <p>世界のどこが報道で言及されているかを、15分単位で見る。</p>
+      </div>
+      <div id="status" class="status" role="status">
+        <span class="badge">読み込み中</span>
+      </div>
+    </section>
+    <dl class="metrics" aria-label="観測データの概要">
+      <div>
+        <dt>観測期間</dt>
+        <dd id="window">—</dd>
+      </div>
+      <div>
+        <dt>最終正常取得</dt>
+        <dd id="retrieved">—</dd>
+      </div>
+      <div>
+        <dt>言及された国・地域</dt>
+        <dd id="regions">—</dd>
+      </div>
+    </dl>
+    <div class="dashboard">
+      <section class="panel map-panel" aria-labelledby="map-title">
+        <div class="panel-heading">
+          <h2 id="map-title">国・地域別の報道件数</h2>
+          <p>地図で選択すると記事を確認できます。</p>
+        </div>
+        <div id="map-surface" class="map-surface">
+          <canvas id="world-map" aria-hidden="true"></canvas>
+          <div id="tooltip" class="tooltip" hidden></div>
+          <p id="map-error" class="map-error" hidden>地図を読み込めませんでした。</p>
+        </div>
+        <ul class="legend" aria-label="凡例">
+          <li><i class="missing"></i>データなし</li>
+          <li><i class="zero"></i>0 件</li>
+          <li><i class="some"></i>1–9 件</li>
+          <li><i class="more"></i>10–49 件</li>
+          <li><i class="many"></i>50–199 件</li>
+          <li><i class="most"></i>200 件以上</li>
+        </ul>
+      </section>
+      <section class="panel detail" aria-labelledby="detail-title">
+        <div class="panel-heading">
+          <h2 id="detail-title">記事を見る</h2>
+          <label class="select-label" for="country">国・地域</label>
+          <select id="country" disabled><option>読み込み中</option></select>
+        </div>
+        <div class="detail-body" aria-live="polite">
+          <p id="country-summary" class="country-summary">—</p>
+          <p id="article-note" class="article-note"></p>
+          <ul id="articles" class="articles"></ul>
+        </div>
+      </section>
+    </div>
+    <footer class="notes">
+      <p>件数は記事内での言及量です。危険度や世論、事実の確実性を示す指標としては使えません。収集対象には地域・言語・媒体による偏りがあります。</p>
+      <p>更新目標は15分間隔です。GDELT の配信や GitHub Actions の実行により表示が遅れる場合があります。</p>
+      <p class="credits">出典 <a href="https://www.gdeltproject.org/data.html#rawdatafiles">GDELT Project</a> · 地図 <a href="https://www.naturalearthdata.com/about/terms-of-use/">Natural Earth</a></p>
+    </footer>
+    <noscript><p>地図と記事を表示するには JavaScript を有効にしてください。</p></noscript>
+  </main>
+</body>
+</html>
