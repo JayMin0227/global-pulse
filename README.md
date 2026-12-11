@@ -4,14 +4,13 @@
 
 ## ローカルで試す
 
-Python 3.12 を使用します。初回の依存関係インストール後、以下のサンプル生成とテストはオフラインで実行できます。
+uv をインストールして、リポジトリのルートで以下を実行します。`uv sync --locked` は `.python-version` が指定する Python 3.12 で仮想環境を作り、`uv.lock` の依存関係を同期します。同期後のサンプル生成とテストはオフラインでも実行できます。 [uv のインストール手順](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -m unittest discover -s tests -v
-.venv/bin/python -m pipeline.site --sample tests/fixtures/20260501120000.gkg.tsv
-.venv/bin/python -m http.server 8000 --directory public
+uv sync --locked
+uv run --no-sync python -m unittest discover -s tests -v
+uv run --no-sync python -m pipeline.site --sample tests/fixtures/20260501120000.gkg.tsv
+uv run --no-sync python -m http.server 8000 --directory public
 ```
 
 ブラウザで `http://localhost:8000/` を開きます。「サンプルデータ」が表示され、日本を選ぶと 9 件、米国は 8 件、南極は 0 件になります。例示リンクには `example.org` を使用します。JavaScript の構文確認は Node.js で `node --check web/app.js` を実行します。
@@ -19,9 +18,11 @@ python3 -m venv .venv
 実データは GDELT に接続できる環境で次のコマンドを実行します。同じコマンドを再実行すると、そのディレクトリ内の直前の正常データを引き継ぎます。
 
 ```sh
-.venv/bin/python -m pipeline.site --output public/live
-.venv/bin/python -m http.server 8000 --directory public/live
+uv run --no-sync python -m pipeline.site --output public/live
+uv run --no-sync python -m http.server 8000 --directory public/live
 ```
+
+依存関係を変更するときは `pyproject.toml` を更新し、`uv lock` で `uv.lock` を再生成して両方をコミットします。テストと公開の GitHub Actions でも `uv sync --locked` を実行します。
 
 ## データの流れ
 
