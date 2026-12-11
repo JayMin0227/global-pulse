@@ -1,0 +1,75 @@
+name: Update news and publish Pages
+
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: global-pulse-pages
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: read
+    outputs:
+      deploy: ${{ steps.refresh.outputs.deploy }}
+      refresh_failed: ${{ steps.refresh.outputs.refresh_failed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - id: pages
+        uses: actions/configure-pages@v5
+      - id: refresh
+        name: Collect and aggregate GDELT
+        env:
+          PAGES_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          : "${PAGES_URL:?Missing Pages URL}"
+          result=0
+          python -m pipeline.site --previous-site "$PAGES_URL" || result=$?
+          if [ "$result" -gt 1 ] || [ ! -s public/snapshot.json ]; then
+            echo "::error::No verified snapshot is available for deployment."
+            exit 1
+          fi
+          if [ "$result" -eq 1 ]; then
+            echo "::warning::GDELT refresh failed. Publishing the last successful snapshot with an error status."
+            echo "refresh_failed=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "deploy=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+  publish:
+    needs: prepare
+    if: needs.prepare.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Report a failed refresh
+        if: needs.prepare.outputs.refresh_failed == 'true'
+        run: |
+          echo "::error::The last successful snapshot remains published. See the collection log."
+          exit 1
