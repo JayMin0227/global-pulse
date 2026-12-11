@@ -26,7 +26,7 @@ uv run --no-sync python -m http.server 8000 --directory public/live
 
 ## データの流れ
 
-1. **収集** `pipeline/ingest.py` が GDELT 2.0 の `lastupdate.txt` から最新の GKG バッチを特定し、ZIP を一時領域に取得します。接続と読み取りのタイムアウト、サイズ上限、一時的な失敗への最大3回の試行、配信元のサイズと MD5 による照合を行います。
+1. **収集** `pipeline/ingest.py` が GDELT 2.0 の `lastupdate.txt` から最新の GKG バッチを特定し、ZIP を一時領域に取得します。接続と読み取りのタイムアウト、サイズ上限を設け、配信元のサイズと MD5 が一致した ZIP を集計に渡します。
 2. **加工・集計** `pipeline/transform.py` が GKG の URL、観測時刻、地名フィールドを抽出します。URL のホストとポートを正規化し、フラグメント、代表的なトラッキング項目、認証やメールアドレスに使われる既知のクエリ項目を除きます。記事の URL から SHA-256 の ID を作り、`pipeline/aggregate.sql` が DuckDB で記事 ID と国・地域の組み合わせを一度だけ数えます。複数の国・地域に言及した記事はそれぞれに計上します。
 3. **可視化** `web/` の HTML、CSS、JavaScript が集計 JSON と同梱の地図を読み込みます。地図は Canvas に描画し、キーボードでも国・地域を選べるように選択欄を用意しています。ブラウザから GDELT や地図タイルのサービスへのリクエストは発生しません。
 
@@ -48,6 +48,8 @@ uv run --no-sync python -m http.server 8000 --directory public/live
 公開リポジトリで、リポジトリの **Settings → Pages → Build and deployment → Source** を **GitHub Actions** に設定します。マージ後に **Update news and publish Pages** を手動実行でき、その後は UTC の毎時 07、22、37、52 分に定期実行します。Actions の混雑や GDELT の配信により遅れる場合があります。初回公開には正常な GDELT バッチが必要です。
 
 テスト用ワークフローと、収集・公開ワークフローは独立しています。収集ジョブは Pages にある直前の正常な JSON を読み込み、公開ジョブが静的ファイルをひとまとめにデプロイします。取得失敗時に直前の JSON を確認できれば、同じ JSON とエラー状態を公開し、Actions の実行結果にも失敗を記録します。確認できない場合は失敗した実行からデプロイしません。ZIP と未加工データは一時領域に置き、Git へコミットしません。
+
+取得ログの `stage=manifest` は `lastupdate.txt`、`stage=archive` は ZIP を指します。HTTP エラーにはステータス、試行回数、判明している対象バッチの UTC 時刻が出ます。一時的な通信エラーは各マニフェスト取得と ZIP 取得でそれぞれ最大3回まで試行します。ZIP が連続で 404 になる場合は、15秒、30秒と待ってマニフェストを読み直します。取得対象と同時刻か、より新しいバッチが示されれば最新のサイズとチェックサムを使います。対象が切り替わっても ZIP の試行上限は合計3回です。マニフェストの 404 や、どちらの処理でも 403 はその時点で失敗として扱います。
 
 公開リポジトリの標準 GitHub-hosted runner と GitHub Pages、GDELT の公開データ、ローカルの DuckDB を選びました。公開リポジトリの無料提供条件では月額の追加費用が発生せず、有料 API、API キー、外部データベース、常時稼働サーバーを用意せずに運用できます。Actions と Pages の無料提供条件は将来変更される場合があります。
 
