@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
 from zipfile import ZipFile
 
@@ -15,10 +15,20 @@ FIXTURE = Path(__file__).parent / "fixtures/20260501120000.gkg.tsv"
 TIME = datetime(2026, 5, 1, 12, tzinfo=UTC)
 NOW = TIME + timedelta(minutes=20)
 BATCH_NAME = "20260501120000.gkg.csv.zip"
+MANIFEST_URL = ingest.ORIGIN + "lastupdate.txt"
 
 
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def manifest_for(name, data):
+    checksum = hashlib.md5(data, usedforsecurity=False).hexdigest()
+    return io.BytesIO(f"{len(data)} {checksum} {ingest.ORIGIN}{name}\n".encode("ascii"))
+
+
+def request_urls(opener):
+    return [request.args[0].full_url for request in opener.call_args_list]
 
 
 class IngestTests(unittest.TestCase):
@@ -41,13 +51,16 @@ class IngestTests(unittest.TestCase):
         expected = b"compressed test bytes"
         opener.side_effect = [
             URLError("temporary"),
-            io.BytesIO(b"wrong"),
+            io.BytesIO(b"x" * len(expected)),
             io.BytesIO(expected),
         ]
         batch = ingest.Batch(BATCH_NAME, TIME, len(expected), hashlib.md5(expected).hexdigest())
+        rediscover = Mock()
         with tempfile.TemporaryDirectory() as folder:
-            archive = ingest.download_batch(batch, Path(folder))
+            downloaded, archive = ingest.download_batch(batch, Path(folder), rediscover=rediscover)
+            self.assertEqual(downloaded, batch)
             self.assertEqual(archive.read_bytes(), expected)
+        rediscover.assert_not_called()
         self.assertEqual(opener.call_count, 3)
         self.assertEqual([call.args for call in sleep.call_args_list], [(1,), (2,)])
         self.assertEqual(opener.call_args.args[0].full_url, ingest.ORIGIN + BATCH_NAME)
@@ -59,6 +72,75 @@ class IngestTests(unittest.TestCase):
         with self.assertRaises(ingest.IngestError):
             ingest.discover_batch()
         self.assertEqual(opener.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+
+    @patch("pipeline.ingest.sleep")
+    @patch("pipeline.ingest.OPENER.open")
+    def test_archive_404_reloads_metadata_and_retries_same_batch(self, opener, sleep):
+        url = ingest.ORIGIN + BATCH_NAME
+        expected = b"verified archive"
+        opener.side_effect = [
+            manifest_for(BATCH_NAME, b"old metadata"),
+            HTTPError(url, 404, "Not Found", {}, None),
+            manifest_for(BATCH_NAME, expected),
+            io.BytesIO(expected),
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            initial = ingest.discover_batch()
+            with self.assertLogs("pipeline.ingest", level="WARNING") as logs:
+                batch, archive = ingest.download_batch(initial, Path(folder), rediscover=ingest.discover_batch)
+            self.assertEqual(archive.read_bytes(), expected)
+            self.assertEqual(list(Path(folder).iterdir()), [archive])
+        self.assertEqual(batch.time, initial.time)
+        self.assertNotEqual(batch.checksum, initial.checksum)
+        self.assertEqual(request_urls(opener), [MANIFEST_URL, url, MANIFEST_URL, url])
+        self.assertTrue(all(call.args[0].get_header("Cache-control") == "no-cache" for call in opener.call_args_list))
+        sleep.assert_called_once_with(15)
+        self.assertIn("stage=archive batch_time_utc=2026-05-01T12:00:00+00:00 attempt=1/3 failed (HTTP 404)", logs.output[0])
+
+    @patch("pipeline.ingest.sleep")
+    @patch("pipeline.ingest.OPENER.open")
+    def test_manifest_404_fails_without_retry(self, opener, sleep):
+        opener.side_effect = HTTPError(MANIFEST_URL, 404, "Not Found", {}, None)
+        with self.assertRaisesRegex(ingest.IngestError, r"stage=manifest.*attempt=1/3.*HTTP 404"):
+            ingest.discover_batch()
+        self.assertEqual(request_urls(opener), [MANIFEST_URL])
+        sleep.assert_not_called()
+
+    @patch("pipeline.ingest.sleep")
+    @patch("pipeline.ingest.OPENER.open")
+    def test_archive_403_fails_without_retry_or_rediscovery(self, opener, sleep):
+        url = ingest.ORIGIN + BATCH_NAME
+        opener.side_effect = HTTPError(url, 403, "Forbidden", {}, None)
+        rediscover = Mock()
+        with tempfile.TemporaryDirectory() as folder:
+            batch = ingest.Batch(BATCH_NAME, TIME, 20, "a" * 32)
+            with self.assertRaisesRegex(ingest.IngestError, r"stage=archive.*attempt=1/3.*HTTP 403"):
+                ingest.download_batch(batch, Path(folder), rediscover=rediscover)
+            self.assertEqual(list(Path(folder).iterdir()), [])
+        self.assertEqual(request_urls(opener), [url])
+        rediscover.assert_not_called()
+        sleep.assert_not_called()
+
+    @patch("pipeline.ingest.sleep")
+    @patch("pipeline.ingest.OPENER.open")
+    def test_incomplete_archive_cannot_replace_a_verified_file(self, opener, sleep):
+        data = b"short archive"
+        opener.side_effect = [io.BytesIO(data) for _ in range(3)]
+        batch = ingest.Batch(BATCH_NAME, TIME, len(data) + 1, hashlib.md5(data, usedforsecurity=False).hexdigest())
+        rediscover = Mock()
+        with tempfile.TemporaryDirectory() as folder:
+            destination = Path(folder)
+            archive = destination / BATCH_NAME
+            archive.write_bytes(b"existing archive")
+            with (
+                self.assertLogs("pipeline.ingest", level="WARNING"),
+                self.assertRaisesRegex(ingest.IngestError, r"attempt=3/3.*size or checksum"),
+            ):
+                ingest.download_batch(batch, destination, rediscover=rediscover)
+            self.assertEqual(archive.read_bytes(), b"existing archive")
+            self.assertEqual(list(destination.iterdir()), [archive])
+        rediscover.assert_not_called()
         self.assertEqual(sleep.call_count, 2)
 
 
@@ -137,7 +219,7 @@ class PublishingTests(unittest.TestCase):
             zipped.write(FIXTURE, BATCH_NAME.removesuffix(".zip"))
         with (
             patch("pipeline.site.discover_batch", return_value=self.batch),
-            patch("pipeline.site.download_batch", return_value=archive),
+            patch("pipeline.site.download_batch", return_value=(self.batch, archive)),
         ):
             self.assertTrue(site.refresh(self.output, now=NOW))
         return self.snapshot_path.read_bytes()
@@ -186,6 +268,74 @@ class PublishingTests(unittest.TestCase):
             self.assertFalse(site.refresh(self.output, now=NOW))
             download.assert_not_called()
         self.assertEqual(self.snapshot_path.read_bytes(), first)
+
+    @patch("pipeline.ingest.sleep")
+    @patch("pipeline.ingest.OPENER.open")
+    def test_archive_404_recovers_to_a_newer_batch(self, opener, sleep):
+        old_name = "20260501114500.gkg.csv.zip"
+        old_url = ingest.ORIGIN + old_name
+        archive = io.BytesIO()
+        with ZipFile(archive, "w") as zipped:
+            zipped.write(FIXTURE, BATCH_NAME.removesuffix(".zip"))
+        data = archive.getvalue()
+        opener.side_effect = [
+            manifest_for(old_name, b"missing archive"),
+            HTTPError(old_url, 404, "Not Found", {}, None),
+            manifest_for(BATCH_NAME, data),
+            io.BytesIO(data),
+        ]
+        with self.assertLogs("pipeline.ingest", level="WARNING"):
+            self.assertTrue(site.refresh(self.output, now=NOW))
+        snapshot = read_json(self.snapshot_path)
+        self.assertEqual(snapshot["source_batch_time_utc"], "2026-05-01T12:00:00Z")
+        self.assertEqual(snapshot["countries"]["JP"]["unique_article_count"], 9)
+        self.assertEqual(read_json(self.status_path)["status"], "ok")
+        self.assertEqual(request_urls(opener), [MANIFEST_URL, old_url, MANIFEST_URL, ingest.ORIGIN + BATCH_NAME])
+        sleep.assert_called_once_with(15)
+
+    @patch("pipeline.ingest.sleep")
+    @patch("pipeline.ingest.OPENER.open")
+    def test_persistent_archive_404_preserves_snapshot_even_if_manifest_regresses(self, opener, sleep):
+        first = self.publish_live_fixture()
+        name = "20260501121500.gkg.csv.zip"
+        url = ingest.ORIGIN + name
+        newer_name = "20260501123000.gkg.csv.zip"
+        newer_url = ingest.ORIGIN + newer_name
+        opener.side_effect = [
+            manifest_for(name, b"missing archive"),
+            HTTPError(url, 404, "Not Found", {}, None),
+            manifest_for(newer_name, b"another missing archive"),
+            HTTPError(newer_url, 404, "Not Found", {}, None),
+            manifest_for(BATCH_NAME, b"already published"),
+            HTTPError(newer_url, 404, "Not Found", {}, None),
+        ]
+        with self.assertLogs("pipeline", level="WARNING") as logs:
+            self.assertFalse(site.refresh(self.output, now=NOW))
+        self.assertEqual(self.snapshot_path.read_bytes(), first)
+        self.assertEqual(read_json(self.status_path)["status"], "error")
+        self.assertEqual(request_urls(opener), [MANIFEST_URL, url, MANIFEST_URL, newer_url, MANIFEST_URL, newer_url])
+        self.assertEqual([call.args for call in sleep.call_args_list], [(15,), (30,)])
+        self.assertIn("ERROR:pipeline.site:Refresh failed:", logs.output[-1])
+        self.assertIn("stage=archive batch_time_utc=2026-05-01T12:30:00+00:00 attempt=3/3 failed (HTTP 404)", logs.output[-1])
+
+    @patch("pipeline.ingest.sleep")
+    @patch("pipeline.ingest.OPENER.open")
+    def test_archive_404_cannot_recover_to_a_future_batch(self, opener, sleep):
+        first = self.publish_live_fixture()
+        name = "20260501121500.gkg.csv.zip"
+        url = ingest.ORIGIN + name
+        opener.side_effect = [
+            manifest_for(name, b"missing archive"),
+            HTTPError(url, 404, "Not Found", {}, None),
+            manifest_for("20260501124500.gkg.csv.zip", b"future archive"),
+        ]
+        with self.assertLogs("pipeline", level="WARNING") as logs:
+            self.assertFalse(site.refresh(self.output, now=NOW))
+        self.assertEqual(self.snapshot_path.read_bytes(), first)
+        self.assertEqual(read_json(self.status_path)["status"], "error")
+        self.assertIn("GDELT manifest batch time 2026-05-01T12:45:00Z is in the future", logs.output[-1])
+        self.assertEqual(request_urls(opener), [MANIFEST_URL, url, MANIFEST_URL])
+        sleep.assert_called_once_with(15)
 
     def test_pages_snapshot_is_restored_byte_for_byte(self):
         first = self.publish_live_fixture()

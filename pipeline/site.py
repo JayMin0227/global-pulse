@@ -126,16 +126,20 @@ def _sample(fixture: Path, temporary: Path) -> dict:
 
 
 def _live(temporary: Path, previous: dict | None, attempted_at: datetime) -> dict:
-    batch = discover_batch()
-    if batch.time > attempted_at + WINDOW:
-        raise ValueError("GDELT manifest batch time is in the future")
+    def discover_candidate():
+        batch = discover_batch()
+        if batch.time > attempted_at + WINDOW:
+            raise ValueError(f"GDELT manifest batch time {utc_iso(batch.time)} is in the future")
+        return batch
+
+    batch = discover_candidate()
     if previous and previous["status"] == "ok":
         last = previous["source_batch_time_utc"]
         if utc_iso(batch.time) < last:
             raise ValueError("GDELT manifest is older than the published snapshot")
         if utc_iso(batch.time) == last:
             return previous
-    archive = download_batch(batch, temporary)
+    batch, archive = download_batch(batch, temporary, rediscover=discover_candidate)
     return aggregate(archive, batch.time, datetime.now(UTC))
 
 
