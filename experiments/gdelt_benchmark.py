@@ -8,14 +8,14 @@ from pathlib import Path
 from statistics import mean
 from tempfile import TemporaryDirectory
 from time import perf_counter
-from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
+from zipfile import BadZipFile
 
 import duckdb
 
 from pipeline.transform import MAX_UNCOMPRESSED_BYTES, WINDOW, aggregate, utc_iso
 
-from .gdelt_source import ATTEMPTS, CHUNK_BYTES, MAX_REQUESTS, TOTAL_BYTES, FetchError, GdeltSource, select_batch
-from .history_data import COUNTRY_MAPPING_SHA256, DataQualityError, country_counts, encode_json, write_parquet
+from history.source import ATTEMPTS, MAX_REQUESTS, TOTAL_BYTES, FetchError, GdeltSource, expand_archive, select_batch
+from history.data import COUNTRY_MAPPING_SHA256, DataQualityError, country_counts, encode_json, write_parquet
 
 HISTORY_AGE = timedelta(days=30)
 FALLBACK_LOOKBACK = timedelta(hours=1)
@@ -23,32 +23,10 @@ BATCHES_PER_DAY = 96
 FORECAST_DAYS = 30
 
 
-def _expand_archive(archive, directory, batch):
-    text_path = directory / "input.tsv"
-    with ZipFile(archive) as zipped:
-        members = zipped.infolist()
-        if len(members) != 1 or members[0].filename != batch.name.removesuffix(".zip"):
-            raise ValueError("Unexpected ZIP member")
-        member = members[0]
-        if (not 0 < member.file_size <= MAX_UNCOMPRESSED_BYTES
-                or member.compress_type not in {ZIP_STORED, ZIP_DEFLATED} or member.flag_bits & 1):
-            raise ValueError("ZIP member outside supported limits")
-        length = 0
-        with zipped.open(member) as source, text_path.open("wb") as output:
-            while chunk := source.read(CHUNK_BYTES):
-                length += len(chunk)
-                if length > MAX_UNCOMPRESSED_BYTES:
-                    raise ValueError("ZIP expansion limit exceeded")
-                output.write(chunk)
-        if length != member.file_size:
-            raise ValueError("ZIP member length mismatch")
-    return text_path, length
-
-
 def _measure_archive(archive, directory, batch, result):
     begin = perf_counter()
     try:
-        text_path, result["tsv_bytes"] = _expand_archive(archive, directory, batch)
+        text_path, result["tsv_bytes"] = expand_archive(archive, directory, batch, MAX_UNCOMPRESSED_BYTES)
     except (BadZipFile, OSError, ValueError, EOFError):
         result["status"] = "invalid_zip"
         return

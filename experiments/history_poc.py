@@ -16,7 +16,7 @@ import duckdb
 from pipeline.ingest import parse_batch_time
 from pipeline.transform import WINDOW, utc_iso
 
-from .history_data import COUNTRY_MAPPING_SHA256, TABLE_ORDERS, country_counts, encode_json, sha256_file, write_parquet
+from history.data import COUNTRY_MAPPING_SHA256, TABLE_ORDERS, country_counts, encode_json, sha256_file, write_parquet
 
 FIXTURE = Path(__file__).resolve().parents[1] / "tests/fixtures/20260501120000.gkg.tsv"
 SOURCE = "fixture-gdelt-gkg"

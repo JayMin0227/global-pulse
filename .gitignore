@@ -224,4 +224,5 @@ __marimo__/
 
 # Global Pulse build output and optional map tooling
 /public/
+/.history/
 /scripts/geography/node_modules/

@@ -1,4 +1,4 @@
-"""Normalise GKG observations and write the experiment's Parquet tables."""
+"""Normalise GKG observations and write the three Silver Parquet tables."""
 
 import csv
 import hashlib
