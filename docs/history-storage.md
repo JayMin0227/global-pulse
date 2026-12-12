@@ -1,6 +1,6 @@
 # ニュース観測データの履歴保存・再処理設計
 
-Issue #8 の設計案です。観測履歴から期間別の国別件数を再計算し、後続の探索・時間再生を支えます。このPRで動くのはローカルの固定データを使うPoCです。永続保存先と保持期間は導入時に確定します。 [Issue #8](https://github.com/JayMin0227/global-pulse/issues/8) · [ADR](adr/0001-history-storage.md)
+Issue #8 の設計案です。観測履歴から期間別の国別件数を再計算し、後続の探索・時間再生を支えます。固定データを使うローカルPoCと実バッチを計測する手順を用意しました。永続保存先と保持期間は導入時に確定します。 [Issue #8](https://github.com/JayMin0227/global-pulse/issues/8) · [ADR](adr/0001-history-storage.md) · [実GDELTバッチの計測](gdelt-benchmark.md)
 
 ## 取得元と再取得
 

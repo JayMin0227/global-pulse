@@ -1,0 +1,27 @@
+name: Measure GDELT history
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gdelt-history-benchmark
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
+        with:
+          version: '0.13.9'
+          enable-cache: false
+      - run: uv sync --locked
+      - name: Measure two GKG batches and verify historical replay
+        run: uv run --no-sync python -m experiments.gdelt_benchmark
