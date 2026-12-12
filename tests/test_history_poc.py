@@ -22,7 +22,7 @@ class HistoryPoCTests(unittest.TestCase):
     def test_replay_keeps_the_original_parquet_and_rejects_changed_input(self):
         commit = history.store_batch(self.root, START, self.fixture)
         before = {file: file.stat().st_mtime_ns for file in self.root.rglob("*.*")}
-        with patch.object(history, "_write_parquet", side_effect=AssertionError("unexpected rewrite")):
+        with patch.object(history, "write_parquet", side_effect=AssertionError("unexpected rewrite")):
             self.assertEqual(history.store_batch(self.root, START, self.fixture), commit)
             with self.assertRaisesRegex(ValueError, "Different fixture bytes"):
                 history.store_batch(self.root, START, self.fixture + b"\n")
@@ -89,7 +89,7 @@ class HistoryPoCTests(unittest.TestCase):
             (directory / "article.parquet").write_bytes(b"partial")
             raise OSError("fixture write interrupted")
 
-        with patch.object(history, "_write_parquet", side_effect=fail):
+        with patch.object(history, "write_parquet", side_effect=fail):
             with self.assertRaisesRegex(OSError, "interrupted"):
                 history.store_batch(self.root, START, self.fixture)
         self.assertEqual(list(self.root.rglob("*.parquet")), [])
