@@ -276,6 +276,24 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(output["replay"]["status"], "skipped_without_verified_archive")
 
     @patch.object(gdelt.OPENER, "open")
+    def test_fallback_and_historical_replay_share_remaining_transfer_budget(self, opener):
+        recent = make_zip(RECENT, self.fixture)
+        old = make_zip(OLD, self.fixture.replace(b"20260501", b"20260327"))
+        latest = manifest(entry(RECENT + timedelta(minutes=15), b"unavailable"))
+        listing = manifest(entry(RECENT, recent), entry(OLD, old))
+        opener.side_effect = [
+            Response(latest), HTTPError(gdelt.ORIGIN, 404, "missing", {}, None),
+            Response(listing), Response(recent), Response(old),
+        ]
+        output, source = report(), gdelt.GdeltSource()
+        limit = len(latest) + len(listing) + len(recent) + len(old)
+        with patch.object(gdelt, "TOTAL_BYTES", limit):
+            benchmark.run_benchmark(source, self.root, now=NOW, report=output)
+        self.assertEqual(output["replay"]["status"], "total_transfer_limit")
+        self.assertEqual(source.received_bytes, limit)
+        self.assertEqual(opener.call_count, 5)
+
+    @patch.object(gdelt.OPENER, "open")
     def test_cli_reports_partial_success_without_turning_latest_failure_into_success(self, opener):
         raw = make_zip(RECENT, self.fixture)
         old = make_zip(OLD, self.fixture.replace(b"20260501", b"20260327"))
@@ -315,6 +333,8 @@ class BenchmarkTests(unittest.TestCase):
 
     @patch.object(gdelt.OPENER, "open")
     def test_full_benchmark_compares_v1_replays_validates_and_writes_only_metrics(self, opener):
+        # A ZIP name can be ahead of the runner's clock and already return HTTP 200.
+        now = RECENT - timedelta(seconds=592)
         recent = make_zip(RECENT, self.fixture)
         old = make_zip(OLD, self.fixture.replace(b"20260501", b"20260327"))
         listed = manifest(entry(OLD, old), entry(RECENT, recent))
@@ -324,8 +344,10 @@ class BenchmarkTests(unittest.TestCase):
             }), Response(old), Response(old),
         ]
         output = report()
+        output["started_utc"] = benchmark.utc_iso(now)
         source = gdelt.GdeltSource()
-        benchmark.run_benchmark(source, self.root, now=NOW, report=output)
+        benchmark.run_benchmark(source, self.root, now=now, report=output)
+        self.assertEqual(output["latest_offset_seconds"], 592)
         self.assertEqual([batch["status"] for batch in output["batches"]], ["ok", "ok"])
         self.assertEqual(output["replay"]["status"], "same_sha256")
         self.assertEqual(source.received_bytes, len(manifest(entry(RECENT, recent))) + len(recent) + len(listed) + 2 * len(old))
