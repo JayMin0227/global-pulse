@@ -1,4 +1,4 @@
-"""Bounded GDELT downloads for the manual benchmark."""
+"""Bounded GDELT downloads for history and manual measurements."""
 
 import hashlib
 import http.client
@@ -9,6 +9,7 @@ from email.utils import parsedate_to_datetime
 from time import monotonic, sleep
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from pipeline.ingest import (
     BATCH_NAME, MANIFEST_ENTRY, MAX_ARCHIVE_BYTES, OPENER, ORIGIN,
@@ -75,12 +76,36 @@ def select_batch(entries: set[Batch], cutoff: datetime, *, since: datetime | Non
     """Choose the newest listing in the inclusive interval, independent of file order."""
     eligible = [batch for batch in entries if batch.time <= cutoff and (since is None or batch.time >= since)]
     role = "historical" if since is None else "fallback"
+    if since == cutoff:
+        role = "exact"
     if not eligible:
         raise FetchError(f"{role}_entry_not_in_probe")
     candidate = max(eligible, key=lambda batch: batch.time)
     if any(batch != candidate and batch.time == candidate.time for batch in eligible):
         raise FetchError(f"conflicting_{role}_entries")
     return candidate
+
+
+def expand_archive(archive, directory, batch, limit):
+    text_path = directory / "input.tsv"
+    with ZipFile(archive) as zipped:
+        members = zipped.infolist()
+        if len(members) != 1 or members[0].filename != batch.name.removesuffix(".zip"):
+            raise ValueError("Unexpected ZIP member")
+        member = members[0]
+        if (not 0 < member.file_size <= limit
+                or member.compress_type not in {ZIP_STORED, ZIP_DEFLATED} or member.flag_bits & 1):
+            raise ValueError("ZIP member outside supported limits")
+        length = 0
+        with zipped.open(member) as source, text_path.open("wb") as output:
+            while chunk := source.read(CHUNK_BYTES):
+                length += len(chunk)
+                if length > limit:
+                    raise ValueError("ZIP expansion limit exceeded")
+                output.write(chunk)
+        if length != member.file_size:
+            raise ValueError("ZIP member length mismatch")
+    return text_path, length
 
 
 class GdeltSource:

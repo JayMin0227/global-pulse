@@ -11,7 +11,8 @@ from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from experiments import gdelt_benchmark as benchmark, gdelt_source as gdelt, history_poc
+from experiments import gdelt_benchmark as benchmark, history_poc
+from history import source as gdelt
 from pipeline.ingest import Batch
 
 RECENT = datetime(2026, 5, 1, 12, tzinfo=UTC)
