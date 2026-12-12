@@ -1,4 +1,4 @@
-"""Measure two live GKG batches and report only aggregate metrics."""
+"""Measure recent and historical GKG batches and report only aggregate metrics."""
 
 import csv
 import logging
@@ -14,10 +14,11 @@ import duckdb
 
 from pipeline.transform import MAX_UNCOMPRESSED_BYTES, WINDOW, aggregate, utc_iso
 
-from .gdelt_source import ATTEMPTS, CHUNK_BYTES, MASTER_BYTES, TOTAL_BYTES, FetchError, GdeltSource
+from .gdelt_source import ATTEMPTS, CHUNK_BYTES, MAX_REQUESTS, TOTAL_BYTES, FetchError, GdeltSource, select_batch
 from .history_data import COUNTRY_MAPPING_SHA256, DataQualityError, country_counts, encode_json, write_parquet
 
 HISTORY_AGE = timedelta(days=30)
+FALLBACK_LOOKBACK = timedelta(hours=1)
 BATCHES_PER_DAY = 96
 FORECAST_DAYS = 30
 
@@ -68,7 +69,7 @@ def _measure_archive(archive, directory, batch, result):
     result["parquet"] = {name: info["bytes"] for name, info in files.items()}
     ledger = encode_json({
         "schema_version": 1, "processing_version": "gdelt-benchmark-1", "data_kind": "live",
-        "source": "gdelt-v2-gkg", "source_index": "masterfilelist.txt" if result["role"] == "historical" else "lastupdate.txt",
+        "source": "gdelt-v2-gkg", "source_index": "lastupdate.txt" if result["role"] == "recent" else "masterfilelist.txt",
         "batch_start_utc": utc_iso(batch.time), "window_end_utc": utc_iso(batch.time + WINDOW),
         "retrieved_at_utc": result["retrieved_at_utc"], "raw_bytes": batch.size, "raw_md5": batch.checksum,
         "raw_sha256": result["sha256"], "country_mapping_sha256": COUNTRY_MAPPING_SHA256,
@@ -115,9 +116,6 @@ def _measure_batch(source, root, batch, result):
     begin = perf_counter()
     try:
         result["sha256"] = source.download(batch, archive, stage=f"{result['role']}_zip")
-    except FetchError as error:
-        result["status"] = str(error)
-        return
     finally:
         result["download_seconds"] = perf_counter() - begin
     result["retrieved_at_utc"] = utc_iso(datetime.now(UTC))
@@ -145,23 +143,52 @@ def _replay(source, root, batch, initial):
 def run_benchmark(source, root, *, now, report):
     recent, historical = report["batches"]
     cutoff = now - HISTORY_AGE
+    fallback_until = None
+    latest = None
     try:
         latest = source.latest()
+        recent["time"] = utc_iso(latest.time)
+        report["latest_offset_seconds"] = int((latest.time - now).total_seconds())
         if latest.time > now + WINDOW:
-            raise FetchError("future_latest_batch")
+            recent["status"] = "future_latest_batch"
+            fallback_until = now
+        else:
+            cutoff = min(now, latest.time) - HISTORY_AGE
+            _measure_batch(source, root, latest, recent)
     except FetchError as error:
         recent["status"] = str(error)
-    else:
-        cutoff = min(now, latest.time) - HISTORY_AGE
-        _measure_batch(source, root, latest, recent)
+        if error.unavailable:
+            # Only earlier 15-minute slots. Never retry the same ZIP via the master.
+            fallback_until = min(now, latest.time - WINDOW) if latest else now
+
     report["historical_cutoff_utc"] = utc_iso(cutoff)
     try:
-        old = source.historical(cutoff)
+        entries = source.master_entries()
     except FetchError as error:
         historical["status"] = str(error)
-    else:
+        if fallback_until is not None:
+            report["batches"].append({"role": "fallback", "status": str(error)})
+        return
+
+    if fallback_until is not None:
+        fallback = {"role": "fallback", "status": "not_attempted"}
+        report["batches"].append(fallback)
+        try:
+            candidate = select_batch(entries, fallback_until, since=now - FALLBACK_LOOKBACK)
+            _measure_batch(source, root, candidate, fallback)
+        except FetchError as error:
+            fallback["status"] = str(error)
+
+    try:
+        old = select_batch(entries, cutoff)
+    except FetchError as error:
+        historical["status"] = str(error)
+        return
+    try:
         _measure_batch(source, root, old, historical)
-        report["replay"] = _replay(source, root, old, historical)
+    except FetchError as error:
+        historical["status"] = str(error)
+    report["replay"] = _replay(source, root, old, historical)
 
 
 def _forecast(batches):
@@ -188,10 +215,19 @@ def render_summary(report, source):
     lines = [
         "# GDELT 履歴基盤の実データ計測", "",
         f"- 計測開始 {report['started_utc']}。GDELT 2.0 GKG 通常版。DuckDB {duckdb.__version__}、Parquet処理1スレッド。",
-        f"- 受信ボディ {source.received_bytes:,} / {TOTAL_BYTES:,} B。マスター一覧の探索 {source.master_mode or '未確認'}。",
+        f"- HTTP試行 {len(source.events)} / {MAX_REQUESTS} 回、受信ボディ {source.received_bytes:,} / {TOTAL_BYTES:,} B。"
+        f"マスター一覧の探索 {source.master_mode or '未確認'}。",
         f"- 過去候補の締め切り {report.get('historical_cutoff_utc', '未判定')}。",
         "- 各バッチの実測は取得・整合性検証・処理の到達段階まで。`ok` は現行v1と国別件数が一致した状態。",
     ]
+    if "latest_offset_seconds" in report:
+        lines.append(f"- 最新のバッチ時刻と計測開始の差 {report['latest_offset_seconds']:+d} 秒（正なら開始より先）。")
+    batches = {batch["role"]: batch for batch in report["batches"]}
+    if "fallback" in batches:
+        lines.append(
+            f"- **最新（recent）の計測失敗** `{batches['recent']['status']}`。"
+            f"直近の代替（fallback）の結果は `{batches['fallback']['status']}`。最新分の失敗はジョブ結果に残ります。"
+        )
     if report.get("run_error"):
         lines.append(f"- ジョブ異常 {report['run_error']}。")
     lines.extend([
@@ -241,11 +277,19 @@ def render_summary(report, source):
     if replay.get("sha256"):
         lines.append(f"- 再取得 ZIP SHA-256 `{replay['sha256']}`。")
 
-    lines.extend(["", "## HTTP試行", "", "| 処理 | 試行 | HTTP | 受信 B | 秒 | 結果 |", "| --- | ---: | ---: | ---: | ---: | --- |"])
+    lines.extend([
+        "", "## HTTP試行", "",
+        "応答観測はランナーがヘッダーを受け取った時刻です。Last-Modified は配信元が示す更新時刻で、公開開始時刻は未確定です。",
+        "", "| 処理 | 試行 | HTTP | 受信 B | 秒 | 結果 | 応答観測 UTC | Last-Modified UTC |",
+        "| --- | ---: | ---: | ---: | ---: | --- | --- | --- |",
+    ])
     for event in source.events:
-        lines.append(f"| {event['stage']} | {event['attempt']}/{ATTEMPTS} | {event['http'] or '–'} | {event['bytes']:,} | {event['seconds']:.3f} | {event['result']} |")
+        lines.append(
+            f"| {event['stage']} | {event['attempt']}/{ATTEMPTS} | {event['http'] or '–'} | {event['bytes']:,} | "
+            f"{event['seconds']:.3f} | {event['result']} | {event['observed_at_utc'] or '–'} | {event['last_modified_utc'] or '–'} |"
+        )
     if not source.events:
-        lines.append("| 未試行 | – | – | – | – | – |")
+        lines.append("| 未試行 | – | – | – | – | – | – | – |")
 
     lines.extend(["", "## 保存容量の試算", "", "現行v1と件数が一致した少数標本の平均を単純換算。全バッチのばらつき、世代重複、バックアップは未計測。", ""])
     forecast = _forecast(report["batches"])
@@ -260,7 +304,7 @@ def render_summary(report, source):
 
 
 def main():
-    now = datetime.now(UTC)
+    now = datetime.now(UTC).replace(microsecond=0)
     source = GdeltSource()
     report = {
         "started_utc": utc_iso(now),
@@ -277,8 +321,8 @@ def main():
     target = os.environ.get("GITHUB_STEP_SUMMARY")
     if target:
         Path(target).write_text(summary, encoding="utf-8")
-    else:
-        print(summary, end="")
+    # The GitHub Actions jobs API exposes logs but not the step summary.
+    print(summary, end="")
     complete = all(batch["status"] == "ok" for batch in report["batches"])
     return 0 if complete and report["replay"]["status"] == "same_sha256" and not report.get("run_error") else 1
 

@@ -53,4 +53,4 @@ Python 3.12 / uv / DuckDB / GitHub Actions を使用。現行のコード・実�
 
 重要な技術選定は Architecture Decision Record（ADR）に背景、選択肢、決定、利点・欠点、再検討条件を記録する。現時点の候補構成は確定事項ではない。実測、品質、費用、メンテナンス負荷に応じて更新する。
 
-Issue #8 では、履歴基盤のデータ契約・復旧手順を設計し、固定データによるローカル検証を行った。永続保存先と保持期間は選定前。 [履歴保存・再処理設計](history-storage.md) · [ADR 0001](adr/0001-history-storage.md)
+Issue #8 の固定データ検証に続き、Issue #10 では実バッチを計測した。異なる4件の平均から、Silver・台帳・集計を合わせて30日分で約288 MBと試算した。標本がUTC 02時台に集中しているため、永続保存先と保持期間は選定前。 [履歴保存・再処理設計](history-storage.md) · [ADR 0001](adr/0001-history-storage.md) · [計測手順](gdelt-benchmark.md)

@@ -4,6 +4,8 @@ import hashlib
 import http.client
 import io
 import re
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from time import monotonic, sleep
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
@@ -12,11 +14,14 @@ from pipeline.ingest import (
     BATCH_NAME, MANIFEST_ENTRY, MAX_ARCHIVE_BYTES, OPENER, ORIGIN,
     TRANSIENT_HTTP_STATUSES, Batch, IngestError, parse_batch_time, parse_manifest,
 )
+from pipeline.transform import utc_iso
 
 TOTAL_BYTES = 128 * 1024 * 1024
 MASTER_BYTES = 2 * 1024 * 1024
 LATEST_BYTES = 16 * 1024
 ATTEMPTS = 2
+# The original five requests (two indexes, two ZIPs and a replay), with one retry each.
+MAX_REQUESTS = 10
 SOCKET_TIMEOUT = 10
 REQUEST_SECONDS = 30
 CHUNK_BYTES = 64 * 1024
@@ -25,10 +30,31 @@ CHUNK_BYTES = 64 * 1024
 class FetchError(Exception):
     """A fixed, safe-to-report download failure code."""
 
+    def __init__(self, reason, *, http_status=None):
+        super().__init__(reason)
+        self.http_status = http_status
 
-def _historical_entry(data, cutoff):
-    candidate = None
-    conflict = False
+    @property
+    def unavailable(self):
+        if str(self) == "http_error":
+            return self.http_status in {404, 410} or self.http_status in TRANSIENT_HTTP_STATUSES
+        return str(self) in {"network_error", "response_timeout", "truncated_response"}
+
+
+def _http_time(value):
+    """Keep only a canonical timestamp from an untrusted HTTP header."""
+    if value:
+        try:
+            parsed = parsedate_to_datetime(value)
+            if parsed.tzinfo is not None:
+                return utc_iso(parsed)
+        except (ValueError, OverflowError):
+            pass
+    return None
+
+
+def _master_entries(data):
+    entries = set()
     for line in data.decode("ascii", errors="replace").splitlines():
         entry = MANIFEST_ENTRY.fullmatch(line.strip())
         if not entry:
@@ -41,17 +67,19 @@ def _historical_entry(data, cutoff):
             start = parse_batch_time(match[1])
         except ValueError:
             continue
-        if start > cutoff:
-            continue
-        batch = Batch(name, start, int(size), md5.lower())
-        if candidate is None or batch.time > candidate.time:
-            candidate, conflict = batch, False
-        elif batch.time == candidate.time and batch != candidate:
-            conflict = True
-    if candidate is None:
-        raise FetchError("historical_entry_not_in_probe")
-    if conflict:
-        raise FetchError("conflicting_historical_entries")
+        entries.add(Batch(name, start, int(size), md5.lower()))
+    return entries
+
+
+def select_batch(entries: set[Batch], cutoff: datetime, *, since: datetime | None = None) -> Batch:
+    """Choose the newest listing in the inclusive interval, independent of file order."""
+    eligible = [batch for batch in entries if batch.time <= cutoff and (since is None or batch.time >= since)]
+    role = "historical" if since is None else "fallback"
+    if not eligible:
+        raise FetchError(f"{role}_entry_not_in_probe")
+    candidate = max(eligible, key=lambda batch: batch.time)
+    if any(batch != candidate and batch.time == candidate.time for batch in eligible):
+        raise FetchError(f"conflicting_{role}_entries")
     return candidate
 
 
@@ -70,15 +98,23 @@ class GdeltSource:
             "Accept-Encoding": "identity", **(headers or {}),
         })
         for attempt in range(1, ATTEMPTS + 1):
+            if len(self.events) >= MAX_REQUESTS:
+                raise FetchError("request_limit")
+            if self.received_bytes >= TOTAL_BYTES:
+                raise FetchError("total_transfer_limit")
             began, received = monotonic(), self.received_bytes
             status, result, failure, retryable = None, None, None, False
+            observed_at = modified_at = None
             try:
                 with OPENER.open(request, timeout=SOCKET_TIMEOUT) as response:
+                    observed_at = utc_iso(datetime.now(UTC))
+                    modified_at = _http_time(response.headers.get("Last-Modified"))
                     status = response.status
                     if response.headers.get("Content-Encoding", "identity").lower() != "identity":
                         raise FetchError("unexpected_content_encoding")
                     result = consume(response, began + REQUEST_SECONDS)
             except HTTPError as error:
+                observed_at = utc_iso(datetime.now(UTC))
                 status = error.code
                 # End the run's requests instead of retrying before an upstream wait expires.
                 self.paused = status == 429 or bool(error.headers and error.headers.get("Retry-After"))
@@ -92,12 +128,13 @@ class GdeltSource:
                 retryable = failure in {"response_timeout", "truncated_response"}
             self.events.append({
                 "stage": stage, "attempt": attempt, "http": status, "bytes": self.received_bytes - received,
+                "observed_at_utc": observed_at, "last_modified_utc": modified_at,
                 "seconds": monotonic() - began, "result": failure or "ok",
             })
             if failure is None:
                 return result
             if not retryable or attempt == ATTEMPTS:
-                raise FetchError(failure)
+                raise FetchError(failure, http_status=status)
             sleep(1)
 
     def _copy(self, response, output, deadline, limit, *, prefix=False):
@@ -146,7 +183,8 @@ class GdeltSource:
 
         return self._request("latest_manifest", "lastupdate.txt", consume)
 
-    def historical(self, cutoff):
+    def master_entries(self) -> set[Batch]:
+        """Read one bounded probe for both historical and recent selections."""
         def consume(response, deadline):
             body = io.BytesIO()
             if response.status == 206:
@@ -162,12 +200,12 @@ class GdeltSource:
                 data = body.getvalue()
                 if len(data) != end - start + 1:
                     raise FetchError("truncated_response")
-                return _historical_entry(data.partition(b"\n")[2] if start else data, cutoff)
+                return _master_entries(data.partition(b"\n")[2] if start else data)
             if response.status == 200:
                 self.master_mode = "bounded_prefix"
                 self._copy(response, body, deadline, MASTER_BYTES, prefix=True)
                 data = body.getvalue()
-                return _historical_entry(data.rpartition(b"\n")[0] if len(data) == MASTER_BYTES else data, cutoff)
+                return _master_entries(data.rpartition(b"\n")[0] if len(data) == MASTER_BYTES else data)
             raise FetchError("unexpected_http_status")
 
         return self._request("master_probe", "masterfilelist.txt", consume, headers={"Range": f"bytes=-{MASTER_BYTES}"})
